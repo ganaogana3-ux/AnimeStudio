@@ -14,13 +14,19 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import kotlin.math.hypot
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var canvasView: DrawingView
-    private lateinit var photoOpacityBar: SeekBar
-    private lateinit var photoControls: LinearLayout
+    private lateinit var photoBar: LinearLayout
+    private lateinit var mirrorBtn: Button
+    private lateinit var stampBtn: Button
+    private var originalPhoto: Bitmap? = null
 
     private val pickImage = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         uri?.let { loadScaledPhoto(it) }
@@ -34,47 +40,94 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#12121A"))
         }
 
-        val topBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(Color.parseColor("#1E1E2E"))
-            setPadding(8, 12, 8, 12)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
         }
 
-        fun makeBtn(text: String, bg: String = "#2D2D44", onClick: () -> Unit): Button {
+        fun makeBtn(text: String, bg: String = "#2D2D44", fixedW: Boolean = false, onClick: () -> Unit): Button {
             return Button(this).apply {
                 this.text = text
                 textSize = 11f
                 setTextColor(Color.WHITE)
                 setBackgroundColor(Color.parseColor(bg))
                 isAllCaps = false
-                setPadding(6, 4, 6, 4)
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    setMargins(4, 0, 4, 0)
+                setPadding(16, 6, 16, 6)
+                layoutParams = if (fixedW) {
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        setMargins(5, 0, 5, 0)
+                    }
+                } else {
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        setMargins(4, 0, 4, 0)
+                    }
                 }
                 setOnClickListener { onClick() }
             }
         }
 
-        canvasView = DrawingView(this)
+        canvasView = DrawingView(this) { pickedColor ->
+            Toast.makeText(this, "Color copiado", Toast.LENGTH_SHORT).show()
+        }
 
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Color.parseColor("#1E1E2E"))
+            setPadding(8, 10, 8, 10)
+        }
         topBar.addView(makeBtn("Desh.") { canvasView.undo() })
         topBar.addView(makeBtn("Reh.") { canvasView.redo() })
         topBar.addView(makeBtn("Foto", "#3A4F7A") { pickImage.launch("image/*") })
-        topBar.addView(makeBtn("Limp.", "#6E2E3A") { canvasView.clearAll() })
+        topBar.addView(makeBtn("Guías", "#6B3FA0") { showGuidesDialog() })
         topBar.addView(makeBtn("Guardar", "#2E7D5B") { saveToGallery() })
+
+        photoBar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#1A2639"))
+            setPadding(10, 6, 10, 6)
+            visibility = View.GONE
+        }
+        val photoBtnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        photoBtnRow.addView(makeBtn("A Manga", "#111118") { applyPhotoFilter(true) })
+        photoBtnRow.addView(makeBtn("A Anime", "#D946EF") { applyPhotoFilter(false) })
+        photoBtnRow.addView(makeBtn("Original", "#3B82F6") {
+            originalPhoto?.let { canvasView.setReferencePhoto(it) }
+        })
+        photoBtnRow.addView(makeBtn("Fijar", "#10B981") {
+            canvasView.bakePhotoToLayer()
+            photoBar.visibility = View.GONE
+            Toast.makeText(this, "Foto fijada al lienzo", Toast.LENGTH_SHORT).show()
+        })
+        photoBtnRow.addView(makeBtn("X", "#991B1B") {
+            canvasView.clearReferencePhoto()
+            photoBar.visibility = View.GONE
+        })
+        val photoAlphaBar = SeekBar(this).apply {
+            max = 255; progress = 140
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) { canvasView.setPhotoAlpha(p) }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        }
+        photoBar.addView(photoBtnRow)
+        photoBar.addView(photoAlphaBar)
 
         val bottomBar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#1E1E2E"))
-            setPadding(16, 10, 16, 16)
+            setPadding(12, 8, 12, 12)
         }
 
         val paletteScroll = HorizontalScrollView(this)
         val paletteRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 4, 0, 8)
+            setPadding(4, 4, 4, 6)
         }
+        val plusColorBtn = makeBtn("+Color", "#4B5563", true) { showColorPickerDialog() }
+        paletteRow.addView(plusColorBtn)
 
         val colors = listOf(
             "#000000", "#333344", "#FFFFFF", "#FFDFC4", "#F0B8A0",
@@ -82,105 +135,167 @@ class MainActivity : AppCompatActivity() {
         )
         for (hex in colors) {
             val dot = View(this).apply {
-                val size = (34 * resources.displayMetrics.density).toInt()
-                layoutParams = LinearLayout.LayoutParams(size, size).apply { setMargins(8, 0, 8, 0) }
+                val size = (32 * resources.displayMetrics.density).toInt()
+                layoutParams = LinearLayout.LayoutParams(size, size).apply { setMargins(7, 0, 7, 0) }
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     setColor(Color.parseColor(hex))
                     setStroke(3, Color.parseColor("#8888AA"))
                 }
-                setOnClickListener {
-                    canvasView.setBrushColor(Color.parseColor(hex))
-                }
+                setOnClickListener { canvasView.setBrushColor(Color.parseColor(hex)) }
             }
             paletteRow.addView(dot)
         }
         paletteScroll.addView(paletteRow)
 
+        val toolScroll = HorizontalScrollView(this)
         val toolRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 6, 0, 6)
+            setPadding(0, 4, 0, 6)
         }
-        toolRow.addView(makeBtn("Pluma", "#FF4D8D") { canvasView.setTool(DrawingView.Tool.INK) })
-        toolRow.addView(makeBtn("Suave") { canvasView.setTool(DrawingView.Tool.SOFT) })
-        toolRow.addView(makeBtn("Borrador") { canvasView.setTool(DrawingView.Tool.ERASER) })
+        toolRow.addView(makeBtn("Pluma", "#FF4D8D", true) { canvasView.setTool(DrawingView.Tool.INK) })
+        toolRow.addView(makeBtn("Suave", "#2D2D44", true) { canvasView.setTool(DrawingView.Tool.SOFT) })
+        toolRow.addView(makeBtn("Cubeta", "#0284C7", true) { canvasView.setTool(DrawingView.Tool.BUCKET) })
+        toolRow.addView(makeBtn("Borrador", "#2D2D44", true) { canvasView.setTool(DrawingView.Tool.ERASER) })
 
-        val sizeLabel = TextView(this).apply {
-            text = "Grosor: 12"
-            setTextColor(Color.LTGRAY)
-            textSize = 12f
+        mirrorBtn = makeBtn("Espejo: OFF", "#2D2D44", true) {
+            val on = canvasView.toggleMirror()
+            mirrorBtn.text = if (on) "Espejo: ON" else "Espejo: OFF"
+            mirrorBtn.setBackgroundColor(Color.parseColor(if (on) "#0EA5E9" else "#2D2D44"))
         }
-        val sizeBar = SeekBar(this).apply {
-            max = 80
-            progress = 12
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                    val v = maxOf(2, p)
-                    sizeLabel.text = "Grosor: $v"
-                    canvasView.setBrushSize(v.toFloat())
-                }
-                override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {}
-            })
-        }
+        toolRow.addView(mirrorBtn)
 
-        val alphaLabel = TextView(this).apply {
-            text = "Opacidad: 100%"
-            setTextColor(Color.LTGRAY)
-            textSize = 12f
-        }
-        val alphaBar = SeekBar(this).apply {
-            max = 255
-            progress = 255
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                    val v = maxOf(15, p)
-                    alphaLabel.text = "Opacidad: ${(v * 100) / 255}%"
-                    canvasView.setBrushAlpha(v)
-                }
-                override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {}
-            })
-        }
+        stampBtn = makeBtn("Sellos", "#7C3AED", true) { showStampDialog() }
+        toolRow.addView(stampBtn)
+        toolRow.addView(makeBtn("Gotero", "#2D2D44", true) { canvasView.setTool(DrawingView.Tool.EYEDROPPER) })
+        toolRow.addView(makeBtn("Zoom 1:1", "#2D2D44", true) { canvasView.resetZoom() })
+        toolRow.addView(makeBtn("Limpiar", "#6E2E3A", true) {
+            AlertDialog.Builder(this)
+                .setTitle("¿Limpiar el lienzo?")
+                .setMessage("Se borrarán tus trazos actuales.")
+                .setPositiveButton("Sí, limpiar") { _, _ -> canvasView.clearAll() }
+                .setNegativeButton("Cancelar", null)
+                .show()
+        })
+        toolScroll.addView(toolRow)
 
-        photoControls = LinearLayout(this).apply {
+        val sliderRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val sizeCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val photoLabel = TextView(this).apply {
-            text = "Transparencia de Foto guía:"
-            setTextColor(Color.CYAN)
-            textSize = 12f
-        }
-        photoOpacityBar = SeekBar(this).apply {
-            max = 255
-            progress = 110
+        val sizeLabel = TextView(this).apply { text = "Grosor: 12"; setTextColor(Color.LTGRAY); textSize = 11f }
+        val sizeBar = SeekBar(this).apply {
+            max = 80; progress = 12
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                    canvasView.setPhotoAlpha(p)
+                    val v = maxOf(2, p); sizeLabel.text = "Grosor: $v"; canvasView.setBrushSize(v.toFloat())
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) {}
                 override fun onStopTrackingTouch(sb: SeekBar?) {}
             })
         }
-        photoControls.addView(photoLabel)
-        photoControls.addView(photoOpacityBar)
+        sizeCol.addView(sizeLabel); sizeCol.addView(sizeBar)
+
+        val alphaCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val alphaLabel = TextView(this).apply { text = "Opacidad: 100%"; setTextColor(Color.LTGRAY); textSize = 11f }
+        val alphaBar = SeekBar(this).apply {
+            max = 255; progress = 255
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                    val v = maxOf(15, p); alphaLabel.text = "Opacidad: ${(v * 100) / 255}%"; canvasView.setBrushAlpha(v)
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        }
+        alphaCol.addView(alphaLabel); alphaCol.addView(alphaBar)
+        sliderRow.addView(sizeCol); sliderRow.addView(alphaCol)
 
         bottomBar.addView(paletteScroll)
-        bottomBar.addView(toolRow)
-        bottomBar.addView(sizeLabel)
-        bottomBar.addView(sizeBar)
-        bottomBar.addView(alphaLabel)
-        bottomBar.addView(alphaBar)
-        bottomBar.addView(photoControls)
+        bottomBar.addView(toolScroll)
+        bottomBar.addView(sliderRow)
 
         root.addView(topBar)
-        root.addView(canvasView, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
-        ))
+        root.addView(photoBar)
+        root.addView(canvasView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(bottomBar)
-
         setContentView(root)
+    }
+
+    private fun showGuidesDialog() {
+        val items = AnimeGuides.GuideType.values().map { it.label }.toMutableList()
+        items.add("Estampar Viñetas Manga (Negro)")
+        AlertDialog.Builder(this)
+            .setTitle("Guías Anime y Manga")
+            .setItems(items.toTypedArray()) { _, which ->
+                if (which < AnimeGuides.GuideType.values().size) {
+                    canvasView.setGuide(AnimeGuides.GuideType.values()[which])
+                } else {
+                    canvasView.stampPanelsToLayer()
+                }
+            }
+            .show()
+    }
+
+    private fun showStampDialog() {
+        val items = AnimeGuides.StampType.values().map { it.label }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Elige un Sello (toca el lienzo para ponerlo)")
+            .setItems(items) { _, which ->
+                canvasView.setStamp(AnimeGuides.StampType.values()[which])
+                Toast.makeText(this, "Toca el lienzo donde quieras estamparlo", Toast.LENGTH_SHORT).show()
+            }
+            .show()
+    }
+
+    private fun showColorPickerDialog() {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 20, 40, 10) }
+        val preview = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 90)
+        }
+        var r = 255; var g = 80; var b = 140
+        fun updatePreview() { preview.setBackgroundColor(Color.rgb(r, g, b)) }
+        updatePreview()
+        fun addBar(name: String, init: Int, onChange: (Int) -> Unit) {
+            val tv = TextView(this).apply { text = "$name: $init" }
+            val sb = SeekBar(this).apply {
+                max = 255; progress = init
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
+                        tv.text = "$name: $p"; onChange(p); updatePreview()
+                    }
+                    override fun onStartTrackingTouch(s: SeekBar?) {}
+                    override fun onStopTrackingTouch(s: SeekBar?) {}
+                })
+            }
+            box.addView(tv); box.addView(sb)
+        }
+        box.addView(preview)
+        addBar("Rojo", r) { r = it }
+        addBar("Verde", g) { g = it }
+        addBar("Azul", b) { b = it }
+        AlertDialog.Builder(this)
+            .setTitle("Crear cualquier color")
+            .setView(box)
+            .setPositiveButton("Usar color") { _, _ -> canvasView.setBrushColor(Color.rgb(r, g, b)) }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun applyPhotoFilter(manga: Boolean) {
+        val orig = originalPhoto ?: return
+        Toast.makeText(this, if (manga) "Convirtiendo a Manga..." else "Convirtiendo a Anime...", Toast.LENGTH_SHORT).show()
+        Thread {
+            val res = if (manga) AnimeFilters.photoToManga(orig) else AnimeFilters.photoToAnime(orig)
+            runOnUiThread {
+                canvasView.setReferencePhoto(res)
+                canvasView.setPhotoAlpha(230)
+            }
+        }.start()
     }
 
     private fun loadScaledPhoto(uri: Uri) {
@@ -188,16 +303,14 @@ class MainActivity : AppCompatActivity() {
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
             var sample = 1
-            while (opts.outWidth / sample > 1200 || opts.outHeight / sample > 1200) {
-                sample *= 2
-            }
+            while (opts.outWidth / sample > 900 || opts.outHeight / sample > 900) sample *= 2
             val loadOpts = BitmapFactory.Options().apply { inSampleSize = sample }
             val bmp = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, loadOpts) }
             if (bmp != null) {
+                originalPhoto = bmp
                 canvasView.setReferencePhoto(bmp)
-                photoControls.visibility = View.VISIBLE
-                photoOpacityBar.progress = 110
-                canvasView.setPhotoAlpha(110)
+                canvasView.setPhotoAlpha(140)
+                photoBar.visibility = View.VISIBLE
             }
         } catch (e: Exception) {
             Toast.makeText(this, "No se pudo abrir la foto", Toast.LENGTH_SHORT).show()
@@ -216,9 +329,7 @@ class MainActivity : AppCompatActivity() {
             }
             val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
             if (uri != null) {
-                contentResolver.openOutputStream(uri)?.use { out ->
-                    outBmp.compress(Bitmap.CompressFormat.PNG, 100, out)
-                }
+                contentResolver.openOutputStream(uri)?.use { outBmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 Toast.makeText(this, "Guardado en Galería (Pictures/AnimeStudio)", Toast.LENGTH_LONG).show()
             }
         } catch (e: Exception) {
@@ -227,47 +338,55 @@ class MainActivity : AppCompatActivity() {
     }
 }
 
-class DrawingView(context: Context) : View(context) {
-    enum class Tool { INK, SOFT, ERASER }
+class DrawingView(context: Context, private val onColorPicked: (Int) -> Unit) : View(context) {
+    enum class Tool { INK, SOFT, ERASER, BUCKET, STAMP, EYEDROPPER }
+    private enum class Mode { NONE, DRAW, ZOOM }
 
-    private data class Stroke(val path: Path, val paint: Paint)
+    private val undoStack = ArrayList<Bitmap>()
+    private val redoStack = ArrayList<Bitmap>()
+    private var preStrokeSnapshot: Bitmap? = null
 
-    private val strokes = ArrayList<Stroke>()
-    private val redoStack = ArrayList<Stroke>()
     private var currentPath = Path()
     private var lastX = 0f
     private var lastY = 0f
 
     private var currentTool = Tool.INK
+    private var currentStamp = AnimeGuides.StampType.SHOJO_EYE
+    private var currentGuide = AnimeGuides.GuideType.NONE
     private var brushColor = Color.BLACK
     private var brushSize = 12f
     private var brushAlpha = 255
+    private var mirrorMode = false
 
     private var layerBitmap: Bitmap? = null
     private var layerCanvas: Canvas? = null
     private var refBitmap: Bitmap? = null
-    private val refPaint = Paint().apply { alpha = 110; isFilterBitmap = true }
+    private val refPaint = Paint().apply { alpha = 140; isFilterBitmap = true }
+    private val mirrorLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(140, 14, 165, 233); strokeWidth = 2.5f
+        pathEffect = DashPathEffect(floatArrayOf(10f, 10f), 0f)
+    }
 
-    private fun buildPaint(): Paint {
-        return Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-            strokeWidth = brushSize
-            when (currentTool) {
-                Tool.INK -> {
-                    color = brushColor
-                    alpha = brushAlpha
-                }
-                Tool.SOFT -> {
-                    color = brushColor
-                    alpha = brushAlpha
-                    maskFilter = BlurMaskFilter(maxOf(2f, brushSize * 0.45f), BlurMaskFilter.Blur.NORMAL)
-                }
-                Tool.ERASER -> {
-                    xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
-                }
+    private val viewMatrix = Matrix()
+    private val invMatrix = Matrix()
+    private var mode = Mode.NONE
+    private var lastDist = 1f
+    private var lastMidX = 0f
+    private var lastMidY = 0f
+
+    private fun buildPaint(): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        strokeWidth = brushSize
+        when (currentTool) {
+            Tool.INK -> { color = brushColor; alpha = brushAlpha }
+            Tool.SOFT -> {
+                color = brushColor; alpha = brushAlpha
+                maskFilter = BlurMaskFilter(maxOf(2f, brushSize * 0.45f), BlurMaskFilter.Blur.NORMAL)
             }
+            Tool.ERASER -> xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+            else -> { color = brushColor; alpha = brushAlpha }
         }
     }
 
@@ -275,61 +394,75 @@ class DrawingView(context: Context) : View(context) {
 
     fun setBrushColor(c: Int) {
         brushColor = c
-        if (currentTool == Tool.ERASER) currentTool = Tool.INK
+        if (currentTool == Tool.ERASER || currentTool == Tool.EYEDROPPER) currentTool = Tool.INK
         activePaint = buildPaint()
     }
 
-    fun setTool(t: Tool) {
-        currentTool = t
-        activePaint = buildPaint()
-    }
+    fun setTool(t: Tool) { currentTool = t; activePaint = buildPaint() }
+    fun setBrushSize(s: Float) { brushSize = s; activePaint = buildPaint() }
+    fun setBrushAlpha(a: Int) { brushAlpha = a; activePaint = buildPaint() }
+    fun setGuide(g: AnimeGuides.GuideType) { currentGuide = g; invalidate() }
+    fun setStamp(s: AnimeGuides.StampType) { currentStamp = s; currentTool = Tool.STAMP }
+    fun toggleMirror(): Boolean { mirrorMode = !mirrorMode; invalidate(); return mirrorMode }
+    fun resetZoom() { viewMatrix.reset(); invalidate() }
+    fun setReferencePhoto(bmp: Bitmap) { refBitmap = bmp; invalidate() }
+    fun clearReferencePhoto() { refBitmap = null; invalidate() }
+    fun setPhotoAlpha(a: Int) { refPaint.alpha = a; invalidate() }
 
-    fun setBrushSize(s: Float) {
-        brushSize = s
-        activePaint = buildPaint()
-    }
-
-    fun setBrushAlpha(a: Int) {
-        brushAlpha = a
-        activePaint = buildPaint()
-    }
-
-    fun setReferencePhoto(bmp: Bitmap) {
-        refBitmap = bmp
-        invalidate()
-    }
-
-    fun setPhotoAlpha(a: Int) {
-        refPaint.alpha = a
-        invalidate()
+    private fun pushSnapshot(bmp: Bitmap?) {
+        val snap = bmp ?: return
+        undoStack.add(snap)
+        if (undoStack.size > 10) undoStack.removeAt(0).recycle()
+        redoStack.forEach { it.recycle() }
+        redoStack.clear()
     }
 
     fun undo() {
-        if (strokes.isNotEmpty()) {
-            redoStack.add(strokes.removeAt(strokes.size - 1))
-            redrawAll()
+        if (undoStack.isEmpty()) return
+        layerBitmap?.let { cur ->
+            redoStack.add(cur.copy(Bitmap.Config.ARGB_8888, true))
+            val prev = undoStack.removeAt(undoStack.size - 1)
+            layerCanvas?.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+            layerCanvas?.drawBitmap(prev, 0f, 0f, null)
+            prev.recycle()
+            invalidate()
         }
     }
 
     fun redo() {
-        if (redoStack.isNotEmpty()) {
-            strokes.add(redoStack.removeAt(redoStack.size - 1))
-            redrawAll()
+        if (redoStack.isEmpty()) return
+        layerBitmap?.let { cur ->
+            undoStack.add(cur.copy(Bitmap.Config.ARGB_8888, true))
+            val next = redoStack.removeAt(redoStack.size - 1)
+            layerCanvas?.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+            layerCanvas?.drawBitmap(next, 0f, 0f, null)
+            next.recycle()
+            invalidate()
         }
     }
 
     fun clearAll() {
-        strokes.clear()
-        redoStack.clear()
-        redrawAll()
+        layerBitmap?.let { pushSnapshot(it.copy(Bitmap.Config.ARGB_8888, true)) }
+        layerCanvas?.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+        invalidate()
     }
 
-    private fun redrawAll() {
+    fun stampPanelsToLayer() {
         val c = layerCanvas ?: return
-        c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-        for (s in strokes) {
-            c.drawPath(s.path, s.paint)
-        }
+        layerBitmap?.let { pushSnapshot(it.copy(Bitmap.Config.ARGB_8888, true)) }
+        AnimeGuides.stampMangaPanels(c, width.toFloat(), height.toFloat())
+        invalidate()
+    }
+
+    fun bakePhotoToLayer() {
+        val c = layerCanvas ?: return
+        val bmp = refBitmap ?: return
+        layerBitmap?.let { pushSnapshot(it.copy(Bitmap.Config.ARGB_8888, true)) }
+        val scale = minOf(width.toFloat() / bmp.width, height.toFloat() / bmp.height)
+        val dw = bmp.width * scale; val dh = bmp.height * scale
+        val left = (width - dw) / 2f; val top = (height - dh) / 2f
+        c.drawBitmap(bmp, null, RectF(left, top, left + dw, top + dh), Paint().apply { isFilterBitmap = true })
+        refBitmap = null
         invalidate()
     }
 
@@ -344,57 +477,165 @@ class DrawingView(context: Context) : View(context) {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        if (w > 0 && h > 0) {
+        if (w > 0 && h > 0 && layerBitmap == null) {
             layerBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             layerCanvas = Canvas(layerBitmap!!)
-            redrawAll()
+        }
+    }
+
+    private fun drawMirroredPath(c: Canvas, p: Path, paint: Paint) {
+        c.drawPath(p, paint)
+        if (mirrorMode) {
+            c.save()
+            c.scale(-1f, 1f, width / 2f, 0f)
+            c.drawPath(p, paint)
+            c.restore()
         }
     }
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(Color.WHITE)
+        canvas.drawColor(Color.parseColor("#181822"))
+        canvas.save()
+        canvas.concat(viewMatrix)
+
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), Paint().apply { color = Color.WHITE })
         refBitmap?.let { bmp ->
             val scale = minOf(width.toFloat() / bmp.width, height.toFloat() / bmp.height)
-            val dw = bmp.width * scale
-            val dh = bmp.height * scale
-            val left = (width - dw) / 2f
-            val top = (height - dh) / 2f
+            val dw = bmp.width * scale; val dh = bmp.height * scale
+            val left = (width - dw) / 2f; val top = (height - dh) / 2f
             canvas.drawBitmap(bmp, null, RectF(left, top, left + dw, top + dh), refPaint)
         }
         layerBitmap?.let { canvas.drawBitmap(it, 0f, 0f, null) }
-        if (currentTool != Tool.ERASER) {
-            canvas.drawPath(currentPath, activePaint)
+        if (mode == Mode.DRAW && currentTool != Tool.ERASER) {
+            drawMirroredPath(canvas, currentPath, activePaint)
         }
+        AnimeGuides.drawGuide(canvas, currentGuide, width.toFloat(), height.toFloat())
+        if (mirrorMode) {
+            canvas.drawLine(width / 2f, 0f, width / 2f, height.toFloat(), mirrorLinePaint)
+        }
+        canvas.restore()
+    }
+
+    private fun mapToCanvas(x: Float, y: Float): Pair<Float, Float> {
+        viewMatrix.invert(invMatrix)
+        val pts = floatArrayOf(x, y)
+        invMatrix.mapPoints(pts)
+        return pts[0] to pts[1]
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        val x = event.x
-        val y = event.y
-        when (event.action) {
+        when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                redoStack.clear()
+                val (cx, cy) = mapToCanvas(event.x, event.y)
+                if (currentTool == Tool.EYEDROPPER) {
+                    val ix = cx.toInt(); val iy = cy.toInt()
+                    val flat = exportBitmap()
+                    if (flat != null && ix in 0 until flat.width && iy in 0 until flat.height) {
+                        var picked = flat.getPixel(ix, iy)
+                        if (layerBitmap?.getPixel(ix, iy)?.let { Color.alpha(it) < 20 } == true && refBitmap != null) {
+                            val temp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                            val tc = Canvas(temp); tc.drawColor(Color.WHITE)
+                            refBitmap?.let { bmp ->
+                                val s = minOf(width.toFloat() / bmp.width, height.toFloat() / bmp.height)
+                                val dw = bmp.width * s; val dh = bmp.height * s
+                                tc.drawBitmap(bmp, null, RectF((width - dw) / 2f, (height - dh) / 2f, (width + dw) / 2f, (height + dh) / 2f), null)
+                            }
+                            picked = temp.getPixel(ix, iy)
+                            temp.recycle()
+                        }
+                        flat.recycle()
+                        setBrushColor(picked)
+                        onColorPicked(picked)
+                    }
+                    return true
+                }
+                if (currentTool == Tool.BUCKET) {
+                    layerBitmap?.let { bmp ->
+                        pushSnapshot(bmp.copy(Bitmap.Config.ARGB_8888, true))
+                        val fill = Color.argb(brushAlpha, Color.red(brushColor), Color.green(brushColor), Color.blue(brushColor))
+                        AnimeFilters.floodFill(bmp, cx.toInt(), cy.toInt(), fill)
+                        if (mirrorMode) AnimeFilters.floodFill(bmp, (width - cx).toInt(), cy.toInt(), fill)
+                        invalidate()
+                    }
+                    return true
+                }
+                if (currentTool == Tool.STAMP) {
+                    val c = layerCanvas ?: return true
+                    layerBitmap?.let { pushSnapshot(it.copy(Bitmap.Config.ARGB_8888, true)) }
+                    AnimeGuides.drawStamp(c, currentStamp, cx, cy, brushSize, brushColor)
+                    if (mirrorMode) {
+                        c.save()
+                        c.scale(-1f, 1f, width / 2f, 0f)
+                        AnimeGuides.drawStamp(c, currentStamp, cx, cy, brushSize, brushColor)
+                        c.restore()
+                    }
+                    invalidate()
+                    return true
+                }
+                mode = Mode.DRAW
+                preStrokeSnapshot = layerBitmap?.copy(Bitmap.Config.ARGB_8888, true)
                 currentPath = Path()
-                currentPath.moveTo(x, y)
-                lastX = x
-                lastY = y
+                currentPath.moveTo(cx, cy)
+                lastX = cx; lastY = cy
                 activePaint = buildPaint()
             }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (mode == Mode.DRAW) {
+                    preStrokeSnapshot?.let { snap ->
+                        layerCanvas?.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+                        layerCanvas?.drawBitmap(snap, 0f, 0f, null)
+                        snap.recycle()
+                    }
+                    preStrokeSnapshot = null
+                    currentPath = Path()
+                }
+                if (event.pointerCount >= 2) {
+                    mode = Mode.ZOOM
+                    lastDist = maxOf(10f, hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1)))
+                    lastMidX = (event.getX(0) + event.getX(1)) / 2f
+                    lastMidY = (event.getY(0) + event.getY(1)) / 2f
+                }
+            }
             MotionEvent.ACTION_MOVE -> {
-                currentPath.quadTo(lastX, lastY, (x + lastX) / 2f, (y + lastY) / 2f)
-                lastX = x
-                lastY = y
-                if (currentTool == Tool.ERASER) {
-                    layerCanvas?.drawPath(currentPath, activePaint)
+                if (mode == Mode.DRAW) {
+                    val (cx, cy) = mapToCanvas(event.x, event.y)
+                    currentPath.quadTo(lastX, lastY, (cx + lastX) / 2f, (cy + lastY) / 2f)
+                    lastX = cx; lastY = cy
+                    if (currentTool == Tool.ERASER) {
+                        layerCanvas?.let { drawMirroredPath(it, currentPath, activePaint) }
+                    }
+                    invalidate()
+                } else if (mode == Mode.ZOOM && event.pointerCount >= 2) {
+                    val dist = maxOf(10f, hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1)))
+                    val midX = (event.getX(0) + event.getX(1)) / 2f
+                    val midY = (event.getY(0) + event.getY(1)) / 2f
+                    val vals = FloatArray(9)
+                    viewMatrix.getValues(vals)
+                    val curScale = vals[Matrix.MSCALE_X]
+                    val factor = dist / lastDist
+                    val targetScale = (curScale * factor).coerceIn(0.75f, 6.0f)
+                    val appliedFactor = targetScale / curScale
+                    viewMatrix.postTranslate(midX - lastMidX, midY - lastMidY)
+                    viewMatrix.postScale(appliedFactor, appliedFactor, midX, midY)
+                    lastDist = dist; lastMidX = midX; lastMidY = midY
+                    invalidate()
                 }
             }
             MotionEvent.ACTION_UP -> {
-                currentPath.lineTo(x, y)
-                layerCanvas?.drawPath(currentPath, activePaint)
-                strokes.add(Stroke(Path(currentPath), Paint(activePaint)))
-                currentPath = Path()
+                if (mode == Mode.DRAW) {
+                    pushSnapshot(preStrokeSnapshot)
+                    preStrokeSnapshot = null
+                    currentPath.lineTo(lastX, lastY)
+                    layerCanvas?.let { drawMirroredPath(it, currentPath, activePaint) }
+                    currentPath = Path()
+                    invalidate()
+                }
+                mode = Mode.NONE
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                if (event.pointerCount <= 2) mode = Mode.NONE
             }
         }
-        invalidate()
         return true
     }
 }

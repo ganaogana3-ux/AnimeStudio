@@ -16,12 +16,12 @@ object MannequinWardrobe {
         NONE("Base Maniquí"), CASUAL("Casual"), UNIFORM("Uniforme"), JACKET("Chaqueta")
     }
 
-    fun drawBackHair(c: Canvas, style: HairStyle, hx: Float, hy: Float, hr: Float, hairColor: Int, inkColor: Int, alpha: Int) {
-        if (style == HairStyle.NONE) return
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = hairColor; this.alpha = alpha; style = Paint.Style.FILL }
-        val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = inkColor; this.alpha = alpha; style = Paint.Style.STROKE; strokeWidth = 4.5f; strokeJoin = Paint.Join.ROUND }
+    fun drawBackHair(c: Canvas, hairStyle: HairStyle, hx: Float, hy: Float, hr: Float, hairClr: Int, inkClr: Int, alphaVal: Int) {
+        if (hairStyle == HairStyle.NONE) return
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = hairClr; alpha = alphaVal; style = Paint.Style.FILL }
+        val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = inkClr; alpha = alphaVal; style = Paint.Style.STROKE; strokeWidth = 4.5f; strokeJoin = Paint.Join.ROUND }
 
-        when (style) {
+        when (hairStyle) {
             HairStyle.LONG -> {
                 val p = Path().apply {
                     moveTo(hx - hr * 1.15f, hy - hr * 0.2f)
@@ -55,12 +55,12 @@ object MannequinWardrobe {
         }
     }
 
-    fun drawFrontHair(c: Canvas, style: HairStyle, hx: Float, hy: Float, hr: Float, hairColor: Int, inkColor: Int, alpha: Int) {
-        if (style == HairStyle.NONE) return
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = hairColor; this.alpha = alpha; style = Paint.Style.FILL }
-        val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = inkColor; this.alpha = alpha; style = Paint.Style.STROKE; strokeWidth = 4.5f; strokeJoin = Paint.Join.ROUND }
+    fun drawFrontHair(c: Canvas, hairStyle: HairStyle, hx: Float, hy: Float, hr: Float, hairClr: Int, inkClr: Int, alphaVal: Int) {
+        if (hairStyle == HairStyle.NONE) return
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = hairClr; alpha = alphaVal; style = Paint.Style.FILL }
+        val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = inkClr; alpha = alphaVal; style = Paint.Style.STROKE; strokeWidth = 4.5f; strokeJoin = Paint.Join.ROUND }
 
-        val p = when (style) {
+        val p = when (hairStyle) {
             HairStyle.SPIKY -> Path().apply {
                 moveTo(hx - hr * 1.08f, hy + hr * 0.1f)
                 lineTo(hx - hr * 1.28f, hy - hr * 0.45f); lineTo(hx - hr * 0.85f, hy - hr * 0.65f)
@@ -89,11 +89,11 @@ object MannequinWardrobe {
         c.drawPath(p, ink)
     }
 
-    fun drawFace(c: Canvas, expr: FaceExpr, hx: Float, hy: Float, hr: Float, eyeColor: Int, inkColor: Int, alpha: Int) {
+    fun drawFace(c: Canvas, expr: FaceExpr, hx: Float, hy: Float, hr: Float, eyeClr: Int, inkClr: Int, alphaVal: Int) {
         if (expr == FaceExpr.NONE) return
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; this.alpha = alpha }
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; alpha = alphaVal }
         val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = inkColor; this.alpha = alpha; style = Paint.Style.STROKE
+            color = inkClr; alpha = alphaVal; style = Paint.Style.STROKE
             strokeWidth = maxOf(2.5f, hr * 0.07f); strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
         }
 
@@ -103,13 +103,13 @@ object MannequinWardrobe {
 
         fun drawOpenEye(ex: Float, big: Boolean) {
             val eh = if (big) er * 1.18f else er * 0.92f
-            fill.color = Color.WHITE; fill.alpha = alpha
+            fill.color = Color.WHITE; fill.alpha = alphaVal
             c.drawOval(ex - er, eyeY - eh, ex + er, eyeY + eh, fill)
-            fill.color = eyeColor; fill.alpha = alpha
+            fill.color = eyeClr; fill.alpha = alphaVal
             c.drawOval(ex - er * 0.65f, eyeY - eh * 0.82f, ex + er * 0.65f, eyeY + eh * 0.82f, fill)
-            fill.color = Color.BLACK; fill.alpha = alpha
+            fill.color = Color.BLACK; fill.alpha = alphaVal
             c.drawCircle(ex, eyeY, er * 0.32f, fill)
-            fill.color = Color.WHITE; fill.alpha = alpha
+            fill.color = Color.WHITE; fill.alpha = alphaVal
             c.drawCircle(ex - er * 0.24f, eyeY - eh * 0.32f, er * 0.22f, fill)
             c.drawCircle(ex + er * 0.22f, eyeY + eh * 0.28f, er * 0.12f, fill)
             ink.strokeWidth = maxOf(3.5f, hr * 0.11f)
@@ -131,7 +131,7 @@ object MannequinWardrobe {
         when (expr) {
             FaceExpr.HAPPY -> {
                 drawOpenEye(hx - eyeOffX, true); drawOpenEye(hx + eyeOffX, true)
-                fill.color = Color.argb((alpha * 0.28f).toInt(), 255, 100, 145)
+                fill.color = Color.argb((alphaVal * 0.28f).toInt(), 255, 100, 145)
                 c.drawOval(hx - eyeOffX - er, eyeY + er * 1.1f, hx - eyeOffX + er * 0.5f, eyeY + er * 1.6f, fill)
                 c.drawOval(hx + eyeOffX - er * 0.5f, eyeY + er * 1.1f, hx + eyeOffX + er, eyeY + er * 1.6f, fill)
                 ink.strokeWidth = maxOf(2.5f, hr * 0.06f)
@@ -159,7 +159,7 @@ object MannequinWardrobe {
             }
             FaceExpr.SURPRISED -> {
                 drawOpenEye(hx - eyeOffX, true); drawOpenEye(hx + eyeOffX, true)
-                fill.color = Color.rgb(220, 85, 110); fill.alpha = alpha
+                fill.color = Color.rgb(220, 85, 110); fill.alpha = alphaVal
                 c.drawOval(hx - hr * 0.15f, hy + hr * 0.58f, hx + hr * 0.15f, hy + hr * 0.88f, fill)
                 c.drawOval(hx - hr * 0.15f, hy + hr * 0.58f, hx + hr * 0.15f, hy + hr * 0.88f, ink)
             }
@@ -170,8 +170,7 @@ object MannequinWardrobe {
             }
             else -> {}
         }
-        // Naricita sutil
-        fill.color = inkColor; fill.alpha = alpha
+        fill.color = inkClr; fill.alpha = alphaVal
         c.drawCircle(hx, hy + hr * 0.44f, maxOf(2f, hr * 0.04f), fill)
     }
 }

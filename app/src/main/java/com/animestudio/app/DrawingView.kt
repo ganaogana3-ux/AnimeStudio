@@ -181,6 +181,36 @@ class DrawingView(
         AnimeGuides.stampMangaPanels(c, width.toFloat(), height.toFloat()); invalidate()
     }
 
+
+    fun autoAnimate(count: Int, replaceAll: Boolean) {
+        if (width <= 0 || height <= 0 || !mannequin.hasPoseA()) return
+        if (isPlaying) togglePlay()
+        mannequin.savePoseB()
+        val generated = ArrayList<Bitmap>()
+        for (i in 0 until count) {
+            val t = if (count <= 1) 1f else i.toFloat() / (count - 1).toFloat()
+            mannequin.setInterpolatedPose(t)
+            val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            mannequin.draw(c, width.toFloat(), height.toFloat(), true)
+            generated.add(bmp)
+        }
+        mannequin.restorePoseB()
+        if (replaceAll) {
+            frames.forEach { it.recycle() }
+            frames.clear()
+            frames.addAll(generated.take(24))
+            selectFrame(0)
+        } else {
+            val room = 24 - frames.size
+            val toAdd = generated.take(maxOf(0, room))
+            frames.addAll(toAdd)
+            generated.drop(toAdd.size).forEach { it.recycle() }
+            selectFrame(maxOf(0, frames.size - 1))
+        }
+        invalidate()
+    }
+
     fun stampMannequinToLayer() {
         val c = layerCanvas ?: return
         layerBitmap?.let { pushSnapshot(it.copy(Bitmap.Config.ARGB_8888, true)) }
